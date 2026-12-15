@@ -139,6 +139,7 @@ jobs:
         if: failure()
         run: |
           docker logs legacy || true
+          docker exec legacy sh -c 'cat /usr/local/tomcat/logs/localhost.*.log' || true
           cat modern.log || true
 
   terraform:
