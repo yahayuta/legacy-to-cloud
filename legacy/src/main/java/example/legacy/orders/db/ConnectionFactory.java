@@ -15,6 +15,16 @@ public final class ConnectionFactory implements ConnectionProvider {
 
     private static final ConnectionFactory INSTANCE = new ConnectionFactory();
 
+    static {
+        // Inside Tomcat, DriverManager does not see drivers packaged in WEB-INF/lib on its own;
+        // apps of this generation registered the driver by hand. Oracle's would be oracle.jdbc.OracleDriver.
+        try {
+            Class.forName("org.h2.Driver");
+        } catch (ClassNotFoundException e) {
+            // not packaged: the app is configured for another database
+        }
+    }
+
     private ConnectionFactory() {
     }
 
