@@ -1,0 +1,154 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tools:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: tools
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: pytest -v
+
+  legacy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: legacy/pom.xml
+      - name: Unit tests on H2 in Oracle mode
+        run: mvn -B -f legacy/pom.xml verify
+      - name: Docker image (Tomcat 9)
+        run: docker build -t orders-legacy legacy
+
+  modern:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: orders
+          POSTGRES_USER: orders
+          POSTGRES_PASSWORD: orders
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U orders"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://localhost:5432/orders
+      PGPASSWORD: orders
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: modern/pom.xml
+      - name: The converter's output is valid PostgreSQL
+        run: |
+          psql -h localhost -U orders -d orders -v ON_ERROR_STOP=1 -c "CREATE DATABASE converted_check"
+          psql -h localhost -U orders -d converted_check -v ON_ERROR_STOP=1 -f migration/converted/schema.sql
+      - name: Unit and integration tests on PostgreSQL
+        run: mvn -B -f modern/pom.xml verify
+      - name: Docker image
+        run: docker build -t orders-modern modern
+
+  rehearsal:
+    name: rehearsal (same scenario on both systems)
+    runs-on: ubuntu-latest
+    needs: [tools, legacy, modern]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: orders
+          POSTGRES_USER: orders
+          POSTGRES_PASSWORD: orders
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U orders"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+          cache-dependency-path: |
+            legacy/pom.xml
+            modern/pom.xml
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build both systems
+        run: |
+          mvn -B -q -f legacy/pom.xml package -DskipTests
+          mvn -B -q -f modern/pom.xml package -DskipTests
+          docker build -q -t orders-legacy legacy
+      - name: Start legacy (Tomcat 9, H2 in Oracle mode) on 8080
+        run: docker run -d --name legacy -p 8080:8080 orders-legacy
+      - name: Start modern (Spring Boot, PostgreSQL) on 8081
+        run: |
+          nohup java -jar modern/target/orders-modern-1.0.0.jar \
+            --spring.datasource.url=jdbc:postgresql://localhost:5432/orders > modern.log 2>&1 &
+      - name: Wait until both answer
+        run: |
+          for i in $(seq 1 60); do
+            if curl -sf -o /dev/null localhost:8080/orders && curl -sf -o /dev/null localhost:8081/actuator/health; then
+              echo "both up after ${i}s"; exit 0
+            fi
+            sleep 1
+          done
+          echo "timed out"; exit 1
+      - name: Compare behaviour
+        run: |
+          pip install -e tools
+          python -m migration_tools.behavior scenarios/cutover-rehearsal.json \
+            --legacy http://localhost:8080 --modern http://localhost:8081 --report behavior.md
+      - name: Show the report
+        if: always()
+        run: |
+          [ -f behavior.md ] && cat behavior.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Logs on failure
+        if: failure()
+        run: |
+          docker logs legacy || true
+          cat modern.log || true
+
+  terraform:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: infra/aws
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false
+      - run: terraform validate
