@@ -1,0 +1,8 @@
+{
+  "tables": [
+    {"name": "customers", "key": ["customer_code"]},
+    {"name": "products", "key": ["product_code"], "sums": ["unit_price"]},
+    {"name": "orders", "key": ["order_no"], "sums": ["total_amount"]},
+    {"name": "order_lines", "key": ["order_no", "line_no"], "sums": ["quantity"]}
+  ]
+}

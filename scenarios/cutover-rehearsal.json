@@ -1,0 +1,67 @@
+{
+  "description": "The checks run at every rehearsal and once more on cut-over day, before traffic moves.",
+  "steps": [
+    {
+      "name": "Accounting CSV before any change",
+      "compare": {
+        "legacy": {"path": "/export/orders.csv"},
+        "modern": {"path": "/api/exports/orders.csv"},
+        "format": "csv",
+        "encoding": "cp932"
+      }
+    },
+    {
+      "name": "Register an order (2 x P-001, 1 x P-004, empty note)",
+      "request": {
+        "legacy": {
+          "method": "POST", "path": "/orders/new",
+          "form": {"customer_code": "C0003", "note": "", "product_code": ["P-001", "P-004", ""], "quantity": ["2", "1", ""]},
+          "expect_status": 302
+        },
+        "modern": {
+          "method": "POST", "path": "/api/orders",
+          "json": {"customerCode": "C0003", "note": "", "lines": [{"productCode": "P-001", "quantity": 2}, {"productCode": "P-004", "quantity": 1}]},
+          "expect_status": 201
+        }
+      }
+    },
+    {
+      "name": "Reject an unknown product",
+      "request": {
+        "legacy": {
+          "method": "POST", "path": "/orders/new",
+          "form": {"customer_code": "C0001", "product_code": ["P-999"], "quantity": ["1"]},
+          "expect_status": 400
+        },
+        "modern": {
+          "method": "POST", "path": "/api/orders",
+          "json": {"customerCode": "C0001", "lines": [{"productCode": "P-999", "quantity": 1}]},
+          "expect_status": 400
+        }
+      }
+    },
+    {
+      "name": "Cancel an order that has not shipped",
+      "request": {
+        "legacy": {"method": "POST", "path": "/orders/cancel", "form": {"order_no": "100002"}, "expect_status": 302},
+        "modern": {"method": "POST", "path": "/api/orders/100002/cancel", "expect_status": 200}
+      }
+    },
+    {
+      "name": "Refuse to cancel a shipped order",
+      "request": {
+        "legacy": {"method": "POST", "path": "/orders/cancel", "form": {"order_no": "100001"}, "expect_status": 302},
+        "modern": {"method": "POST", "path": "/api/orders/100001/cancel", "expect_status": 409}
+      }
+    },
+    {
+      "name": "Accounting CSV after the changes",
+      "compare": {
+        "legacy": {"path": "/export/orders.csv"},
+        "modern": {"path": "/api/exports/orders.csv"},
+        "format": "csv",
+        "encoding": "cp932"
+      }
+    }
+  ]
+}

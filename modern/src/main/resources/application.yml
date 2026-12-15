@@ -1,0 +1,20 @@
+server:
+  port: ${PORT:8081}
+
+spring:
+  application:
+    name: orders-modern
+  # Local defaults match docker-compose.yml. On AWS the URL, user and password come from the
+  # task definition (the password from the RDS-managed secret).
+  datasource:
+    url: jdbc:postgresql://localhost:5432/orders
+    username: orders
+    password: orders
+  flyway:
+    locations: classpath:db/migration
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
